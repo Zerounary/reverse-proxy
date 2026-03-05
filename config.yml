@@ -14,3 +14,20 @@ hosts:
     tls:
       cert_file: "./ssl/domain.cert.pem"
       key_file: "./ssl/private.key.pem"
+
+porkbun:
+  api_key: "YOUR_API_KEY"
+  secret_api_key: "YOUR_SECRET_API_KEY"
+  ssl:
+    enabled: true
+    refresh_interval_seconds: 43200
+    targets:
+      "l.j-k.one":
+        cert_file: "./ssl/domain.cert.pem"
+        key_file: "./ssl/private.key.pem"
+  dns:
+    enabled: true
+    zones:
+      - "j-k.one"
+    ttl_seconds: 600
+    public_ip_lookup_url: "https://api.ipify.org"

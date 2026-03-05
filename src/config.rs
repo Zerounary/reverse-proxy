@@ -22,7 +22,45 @@ pub struct Config {
     pub ssl_port: Option<Port>,
     pub ssl_key_file: Option<String>,
     pub ssl_cert_file: Option<String>,
+    #[serde(default)]
+    pub porkbun: Option<PorkbunConfig>,
     pub hosts: HashMap<String, Host>,
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize, Clone, Validate)]
+pub struct PorkbunConfig {
+    pub api_key: String,
+    pub secret_api_key: String,
+    #[serde(default)]
+    pub ssl: Option<PorkbunSslConfig>,
+    #[serde(default)]
+    pub dns: Option<PorkbunDnsConfig>,
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize, Clone, Validate)]
+pub struct PorkbunSslConfig {
+    pub enabled: Option<bool>,
+    #[serde(default)]
+    pub refresh_interval_seconds: Option<u64>,
+    #[serde(default)]
+    pub targets: HashMap<String, PorkbunSslTarget>,
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize, Clone, Validate)]
+pub struct PorkbunSslTarget {
+    pub cert_file: Option<String>,
+    pub key_file: Option<String>,
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize, Clone, Validate)]
+pub struct PorkbunDnsConfig {
+    pub enabled: Option<bool>,
+    #[serde(default)]
+    pub zones: Option<Vec<String>>,
+    #[serde(default)]
+    pub ttl_seconds: Option<u32>,
+    #[serde(default)]
+    pub public_ip_lookup_url: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize, Clone, Validate)]
@@ -52,6 +90,7 @@ pub fn read_yaml_file(yaml_path: &str) -> Config {
         ssl: Some(false),
         ssl_key_file: Some(String::from("./ssl/private.pem")),
         ssl_cert_file: Some(String::from("./ssl/certificate.crt")),
+        porkbun: None,
     });
     match result.validate() {
         Ok(_) => {

@@ -1,5 +1,6 @@
 pub mod config;
 pub mod log;
+pub mod porkbun;
 pub mod proxy;
 pub mod tls;
 
@@ -16,6 +17,7 @@ use crate::{
         read_yaml_file, spawn_hot_reload_task, spawn_tls_watch_task, SharedConfig, TlsReloadSignal,
     },
     log::log_proxy,
+    porkbun::{ensure_porkbun_dns_once, ensure_porkbun_ssl_once, spawn_porkbun_ssl_maintainer},
     proxy::{build_http_router, build_https_router, create_http_client, create_https_client},
     tls::build_rustls_config,
 };
@@ -33,6 +35,14 @@ async fn main() {
     let yaml_path = args.config.unwrap_or("./config.yml".to_string());
 
     let init_config = read_yaml_file(&yaml_path);
+
+    if let Err(err) = ensure_porkbun_ssl_once(&init_config).await {
+        eprintln!("Porkbun SSL init failed: {}", err);
+    }
+    if let Err(err) = ensure_porkbun_dns_once(&init_config).await {
+        eprintln!("Porkbun DNS init failed: {}", err);
+    }
+
     let shared_config: SharedConfig = Arc::new(RwLock::new(init_config.clone()));
     let (tls_reload_tx, tls_reload_rx) = watch::channel(TlsReloadSignal::ConfigChanged);
     spawn_hot_reload_task(
@@ -41,6 +51,8 @@ async fn main() {
         tls_reload_tx.clone(),
     );
     spawn_tls_watch_task(shared_config.clone(), tls_reload_tx.clone());
+
+    spawn_porkbun_ssl_maintainer(shared_config.clone());
 
     let httpclient = create_http_client();
     let httpsclient = create_https_client();
