@@ -268,9 +268,21 @@ async fn porkbun_ssl_retrieve(
     secret_api_key: &str,
     domain: &str,
 ) -> Result<PorkbunSslRetrieveResponse, DynError> {
+    // check domain if it is a subdomain of any zone contains . > 1
+    // if yes, return error
+
+    let root_domain: String = if domain.matches('.').count() > 1 {
+        // l.hanfu.lol -> hanfu.lol
+        let parts: Vec<&str> = domain.split('.').collect();
+        let root = parts[parts.len() - 2..].join(".");
+        root.to_string()
+    } else {
+        domain.to_string()
+    };
+
     let url = format!(
         "https://api.porkbun.com/api/json/v3/ssl/retrieve/{}",
-        domain
+        root_domain
     );
 
     let resp = client
