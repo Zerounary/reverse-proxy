@@ -37,3 +37,7 @@ Note: In this file, do not use the hard wrap in the middle of a sentence for com
 ## [0.0.7] - 2025-01-21
 
 - 支持 ws wss 代理
+
+## [0.0.8] - 2026-03-15
+
+- 支持 Porkbun SSL 自动更新
