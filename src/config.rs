@@ -88,8 +88,8 @@ pub fn read_yaml_file(yaml_path: &str) -> Config {
         ssl_port: Some(443),
         hosts: HashMap::new(),
         ssl: Some(false),
-        ssl_key_file: Some(String::from("./ssl/private.pem")),
-        ssl_cert_file: Some(String::from("./ssl/certificate.crt")),
+        ssl_key_file: Some(String::from("./ssl/private.key.pem")),
+        ssl_cert_file: Some(String::from("./ssl/domain.cert.pem")),
         porkbun: None,
     });
     match result.validate() {
@@ -232,7 +232,7 @@ impl Config {
         PathBuf::from(
             self.ssl_cert_file
                 .clone()
-                .unwrap_or_else(|| "./ssl/certificate.crt".to_string()),
+                .unwrap_or_else(|| "./ssl/domain.cert.pem".to_string()),
         )
     }
 
@@ -240,7 +240,7 @@ impl Config {
         PathBuf::from(
             self.ssl_key_file
                 .clone()
-                .unwrap_or_else(|| "./ssl/private.pem".to_string()),
+                .unwrap_or_else(|| "./ssl/private.key.pem".to_string()),
         )
     }
 
