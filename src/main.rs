@@ -1,4 +1,5 @@
 pub mod config;
+pub mod cloud;
 pub mod log;
 pub mod porkbun;
 pub mod proxy;
@@ -13,6 +14,7 @@ use tokio::{
 };
 
 use crate::{
+    cloud::spawn_cloud_management_task,
     config::{
         read_yaml_file, spawn_hot_reload_task, spawn_tls_watch_task, SharedConfig, TlsReloadSignal,
     },
@@ -35,24 +37,33 @@ async fn main() {
     let yaml_path = args.config.unwrap_or("./config.yml".to_string());
 
     let init_config = read_yaml_file(&yaml_path);
+    let cloud_enabled = init_config.cloud_enabled();
 
-    if let Err(err) = ensure_porkbun_ssl_once(&init_config).await {
-        eprintln!("Porkbun SSL init failed: {}", err);
-    }
-    if let Err(err) = ensure_porkbun_dns_once(&init_config).await {
-        eprintln!("Porkbun DNS init failed: {}", err);
+    if !cloud_enabled {
+        if let Err(err) = ensure_porkbun_ssl_once(&init_config).await {
+            eprintln!("Porkbun SSL init failed: {}", err);
+        }
+        if let Err(err) = ensure_porkbun_dns_once(&init_config).await {
+            eprintln!("Porkbun DNS init failed: {}", err);
+        }
     }
 
     let shared_config: SharedConfig = Arc::new(RwLock::new(init_config.clone()));
     let (tls_reload_tx, tls_reload_rx) = watch::channel(TlsReloadSignal::ConfigChanged);
-    spawn_hot_reload_task(
-        PathBuf::from(&yaml_path),
-        shared_config.clone(),
-        tls_reload_tx.clone(),
-    );
+    if !cloud_enabled {
+        spawn_hot_reload_task(
+            PathBuf::from(&yaml_path),
+            shared_config.clone(),
+            tls_reload_tx.clone(),
+        );
+    }
     spawn_tls_watch_task(shared_config.clone(), tls_reload_tx.clone());
 
-    spawn_porkbun_ssl_maintainer(shared_config.clone());
+    if cloud_enabled {
+        spawn_cloud_management_task(shared_config.clone(), tls_reload_tx.clone());
+    } else {
+        spawn_porkbun_ssl_maintainer(shared_config.clone());
+    }
 
     let httpclient = create_http_client();
     let httpsclient = create_https_client();
@@ -118,18 +129,14 @@ async fn https_server_manager(
     mut reload_rx: watch::Receiver<TlsReloadSignal>,
 ) {
     let mut https_handle: Option<JoinHandle<()>> = None;
-    let mut last_signature: Option<(u16, PathBuf, PathBuf)> = None;
+    let mut last_signature: Option<(u16, PathBuf, PathBuf, Vec<(String, PathBuf, PathBuf)>)> = None;
     let mut current_signal = *reload_rx.borrow();
 
     loop {
         let force_restart = matches!(current_signal, TlsReloadSignal::TlsArtifactChanged);
         let snapshot = shared_config.read().await.clone();
         let ssl_enabled = snapshot.ssl_enabled();
-        let signature = (
-            snapshot.resolved_ssl_port(),
-            snapshot.resolved_ssl_cert_path(),
-            snapshot.resolved_ssl_key_path(),
-        );
+        let signature = snapshot.tls_config_signature();
 
         match (ssl_enabled, https_handle.is_some()) {
             (true, false) => {

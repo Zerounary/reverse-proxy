@@ -24,6 +24,8 @@ pub struct Config {
     pub ssl_cert_file: Option<String>,
     #[serde(default)]
     pub porkbun: Option<PorkbunConfig>,
+    #[serde(default)]
+    pub cloud: Option<CloudConfig>,
     pub hosts: HashMap<String, Host>,
 }
 
@@ -79,6 +81,16 @@ pub struct HostTls {
     pub key_file: Option<String>,
 }
 
+#[derive(Debug, PartialEq, Serialize, Deserialize, Clone, Validate)]
+pub struct CloudConfig {
+    pub enabled: Option<bool>,
+    pub wss_url: Option<String>,
+    pub token: Option<String>,
+    pub customer_id: Option<String>,
+    #[serde(default)]
+    pub reconnect_interval_seconds: Option<u64>,
+}
+
 pub type SharedConfig = Arc<RwLock<Config>>;
 
 pub fn read_yaml_file(yaml_path: &str) -> Config {
@@ -91,6 +103,7 @@ pub fn read_yaml_file(yaml_path: &str) -> Config {
         ssl_key_file: Some(String::from("./ssl/private.pem")),
         ssl_cert_file: Some(String::from("./ssl/certificate.crt")),
         porkbun: None,
+        cloud: None,
     });
     match result.validate() {
         Ok(_) => {
@@ -100,6 +113,7 @@ pub fn read_yaml_file(yaml_path: &str) -> Config {
                     _ => (),
                 }
             }
+            validate_cloud_config(&result);
             return result;
         }
         Err(e) => panic!("{}", e),
@@ -113,6 +127,28 @@ pub fn protocol_check(value: &str) -> Result<(), ValidationError> {
         Err(ValidationError::new(
             "protocol only support 'http', 'https', 'ws', 'wss'",
         ))
+    }
+}
+
+fn validate_cloud_config(config: &Config) {
+    let Some(cloud) = config.cloud.as_ref() else {
+        return;
+    };
+
+    if !cloud.enabled.unwrap_or(false) {
+        return;
+    }
+
+    let required_fields = [
+        ("cloud.wss_url", cloud.wss_url.as_deref()),
+        ("cloud.token", cloud.token.as_deref()),
+        ("cloud.customer_id", cloud.customer_id.as_deref()),
+    ];
+
+    for (field, value) in required_fields {
+        if value.map(|v| v.trim().is_empty()).unwrap_or(true) {
+            panic!("{} is required when cloud.enabled is true", field);
+        }
     }
 }
 
@@ -248,8 +284,24 @@ impl Config {
         self.ssl.unwrap_or(false)
     }
 
+    pub fn cloud_enabled(&self) -> bool {
+        self.cloud
+            .as_ref()
+            .and_then(|cloud| cloud.enabled)
+            .unwrap_or(false)
+    }
+
+    pub fn cloud_reconnect_interval_seconds(&self) -> u64 {
+        self.cloud
+            .as_ref()
+            .and_then(|cloud| cloud.reconnect_interval_seconds)
+            .unwrap_or(5)
+            .max(1)
+    }
+
     pub fn host_tls_entries(&self) -> Vec<(String, PathBuf, PathBuf)> {
-        self.hosts
+        let mut entries = self
+            .hosts
             .iter()
             .filter_map(|(host_name, host)| {
                 let tls = host.tls.as_ref()?;
@@ -261,7 +313,10 @@ impl Config {
                     PathBuf::from(key),
                 ))
             })
-            .collect()
+            .collect::<Vec<_>>();
+
+        entries.sort_by(|a, b| a.0.cmp(&b.0));
+        entries
     }
 
     pub fn collect_tls_file_paths(&self) -> Vec<PathBuf> {
@@ -276,5 +331,14 @@ impl Config {
         }
 
         unique.into_iter().collect()
+    }
+
+    pub fn tls_config_signature(&self) -> (Port, PathBuf, PathBuf, Vec<(String, PathBuf, PathBuf)>) {
+        (
+            self.resolved_ssl_port(),
+            self.resolved_ssl_cert_path(),
+            self.resolved_ssl_key_path(),
+            self.host_tls_entries(),
+        )
     }
 }

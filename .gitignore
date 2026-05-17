@@ -1,3 +1,4 @@
 /target
 domain.cert.pem
 private.key.pem
+/demo/cloud-server/node_modules/
