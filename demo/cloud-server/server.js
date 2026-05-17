@@ -52,9 +52,13 @@ function pushConfig(customerId) {
   const socket = sockets.get(customerId);
   const record = clients.get(customerId);
   if (!socket || !record || socket.readyState !== WebSocket.OPEN) {
+    console.log(`[push] skipped for ${customerId}, socket unavailable or offline`);
     return false;
   }
 
+  console.log(
+    `[push] sending config to ${customerId}, hosts=${Object.keys(record.config.hosts).length}, certificates=${Object.keys(record.config.certificates).length}`
+  );
   socket.send(JSON.stringify({
     type: 'sync',
     config: record.config
@@ -63,10 +67,12 @@ function pushConfig(customerId) {
 }
 
 app.get('/clients', (_req, res) => {
+  console.log(`[http] list clients, count=${clients.size}`);
   res.json(Array.from(clients.values()).map(serializeClient));
 });
 
 app.get('/clients/:customerId', (req, res) => {
+  console.log(`[http] get client ${req.params.customerId}`);
   const record = clients.get(req.params.customerId);
   if (!record) {
     res.status(404).json({ message: 'client not found' });
@@ -78,6 +84,9 @@ app.get('/clients/:customerId', (req, res) => {
 
 app.put('/clients/:customerId/config', (req, res) => {
   const customerId = req.params.customerId;
+  console.log(
+    `[http] update config for ${customerId}, hosts=${Object.keys(req.body.hosts || {}).length}, certificates=${Object.keys(req.body.certificates || {}).length}`
+  );
   const record = clients.get(customerId) || {
     customerId,
     connectedIp: null,
@@ -99,6 +108,7 @@ app.put('/clients/:customerId/config', (req, res) => {
 
 app.post('/clients/:customerId/push', (req, res) => {
   const customerId = req.params.customerId;
+  console.log(`[http] manual push requested for ${customerId}`);
   const record = clients.get(customerId);
   if (!record) {
     res.status(404).json({ message: 'client not found' });
@@ -115,6 +125,7 @@ const wss = new WebSocket.Server({ server, path: '/ws' });
 wss.on('connection', (socket, req) => {
   const remoteIp = req.socket.remoteAddress;
   let currentCustomerId = null;
+  console.log(`[ws] incoming connection from ${remoteIp}`);
 
   socket.on('message', (raw) => {
     let message;
@@ -150,14 +161,27 @@ wss.on('connection', (socket, req) => {
     record.updatedAt = new Date().toISOString();
     sockets.set(currentCustomerId, socket);
 
+    console.log(
+      `[ws] authenticated customer=${currentCustomerId}, ip=${remoteIp}, bootstrap_hosts=${Object.keys(message.bootstrap?.hosts || {}).length}, bootstrap_certificates=${Object.keys(message.bootstrap?.certificates || {}).length}`
+    );
+    console.log(
+      `[ws] current stored config for ${currentCustomerId}, hosts=${Object.keys(record.config.hosts).length}, certificates=${Object.keys(record.config.certificates).length}`
+    );
+
     socket.send(JSON.stringify({
       type: 'sync',
       config: record.config
     }));
+    console.log(`[ws] initial sync sent to ${currentCustomerId}`);
+  });
+
+  socket.on('error', (error) => {
+    console.error(`[ws] socket error for ${currentCustomerId || remoteIp}: ${error.message}`);
   });
 
   socket.on('close', () => {
     if (!currentCustomerId) {
+      console.log(`[ws] unauthenticated socket from ${remoteIp} closed`);
       return;
     }
 
@@ -171,6 +195,8 @@ wss.on('connection', (socket, req) => {
     if (activeSocket === socket) {
       sockets.delete(currentCustomerId);
     }
+
+    console.log(`[ws] customer ${currentCustomerId} disconnected`);
   });
 });
 

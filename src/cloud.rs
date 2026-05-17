@@ -73,12 +73,21 @@ pub fn spawn_cloud_management_task(
                 continue;
             }
 
+            println!(
+                "Cloud management loop started, next reconnect interval: {}s",
+                reconnect_seconds
+            );
+
             if let Err(err) =
                 run_cloud_session(shared_config.clone(), tls_reload_tx.clone()).await
             {
                 eprintln!("Cloud management connection failed: {}", err);
             }
 
+            println!(
+                "Cloud management will retry connection in {}s",
+                reconnect_seconds
+            );
             sleep(Duration::from_secs(reconnect_seconds)).await;
         }
     });
@@ -110,7 +119,19 @@ async fn run_cloud_session(
         (wss_url, token, customer_id, build_bootstrap_config(&snapshot).await)
     };
 
+    println!(
+        "Connecting to cloud websocket: {} for customer: {}",
+        wss_url, customer_id
+    );
+    println!(
+        "Bootstrap summary before auth: hosts={}, certificates={}, ssl_enabled={}",
+        bootstrap.hosts.len(),
+        bootstrap.certificates.len(),
+        bootstrap.ssl.unwrap_or(false)
+    );
+
     let (mut ws_stream, _) = connect_async(wss_url.as_str()).await?;
+    println!("Cloud websocket connected: {}", wss_url);
     let auth_message = ClientMessage::Auth {
         token,
         customer_id,
@@ -119,27 +140,42 @@ async fn run_cloud_session(
     ws_stream
         .send(Message::Text(serde_json::to_string(&auth_message)?))
         .await?;
+    println!("Cloud auth message sent successfully");
 
     while let Some(message) = ws_stream.next().await {
         match message? {
             Message::Text(text) => match serde_json::from_str::<ServerMessage>(&text)? {
                 ServerMessage::Sync { config } => {
+                    println!(
+                        "Received cloud sync payload: hosts={}, certificates={}, ssl_enabled={}",
+                        config.hosts.len(),
+                        config.certificates.len(),
+                        config.ssl.unwrap_or(false)
+                    );
                     apply_managed_config(config, shared_config.clone(), tls_reload_tx.clone()).await?;
                 }
                 ServerMessage::Error { message } => {
+                    eprintln!("Cloud server returned error: {}", message);
                     return Err(io_error(message));
                 }
             },
             Message::Ping(payload) => {
+                println!("Received cloud websocket ping, replying with pong");
                 ws_stream.send(Message::Pong(payload)).await?;
             }
             Message::Close(frame) => {
                 let reason = frame
                     .map(|item| item.reason.to_string())
                     .unwrap_or_else(|| "server closed websocket".to_string());
+                eprintln!("Cloud websocket closed by server: {}", reason);
                 return Err(io_error(reason));
             }
-            _ => {}
+            Message::Pong(_) => {
+                println!("Received cloud websocket pong");
+            }
+            other => {
+                println!("Ignored cloud websocket frame: {:?}", other);
+            }
         }
     }
 
@@ -170,6 +206,13 @@ async fn build_bootstrap_config(config: &Config) -> ManagedGatewayConfig {
         }
     }
 
+    println!(
+        "Prepared bootstrap config: hosts={}, certificates={}, ssl_enabled={}",
+        config.hosts.len(),
+        certificates.len(),
+        config.ssl.unwrap_or(false)
+    );
+
     ManagedGatewayConfig {
         ssl: config.ssl,
         ssl_cert_file: config.ssl_cert_file.clone(),
@@ -197,6 +240,12 @@ async fn apply_managed_config(
     shared_config: SharedConfig,
     tls_reload_tx: watch::Sender<TlsReloadSignal>,
 ) -> Result<(), DynError> {
+    println!(
+        "Applying managed config: hosts={}, certificates={}, ssl_enabled={}",
+        managed_config.hosts.len(),
+        managed_config.certificates.len(),
+        managed_config.ssl.unwrap_or(false)
+    );
     for certificate in managed_config.certificates.values() {
         write_certificate_file(&certificate.cert_file, &certificate.cert_pem).await?;
         write_certificate_file(&certificate.key_file, &certificate.key_pem).await?;
@@ -242,6 +291,11 @@ async fn write_certificate_file(path: &str, content: &str) -> Result<(), DynErro
         tokio_fs::create_dir_all(parent).await?;
     }
     tokio_fs::write(path, content).await?;
+    println!(
+        "Managed certificate file updated: {} ({} bytes)",
+        path,
+        content.len()
+    );
     Ok(())
 }
 
